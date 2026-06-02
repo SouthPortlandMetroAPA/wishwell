@@ -89,12 +89,15 @@
     text-align: center;
   }
   .icon-btn {
-    width: 36px; height: 36px;
-    border-radius: 8px;
+    /* 44×44 minimum — Apple HIG + WCAG AAA target size for finger tap.
+       Was 36×36 in v0.1; bumped after validation pass found B3. */
+    width: 44px; height: 44px;
+    border-radius: 10px;
     display: inline-flex; align-items: center; justify-content: center;
-    color: #fff; font-size: 1.05rem;
+    color: #fff; font-size: 1.15rem;
     background: rgba(255,255,255,0.0);
     transition: background 0.12s;
+    flex-shrink: 0;
   }
   .icon-btn:active { background: rgba(255,255,255,0.18); }
   .text-btn {
@@ -201,7 +204,7 @@
   .gift-title {
     font-weight: 700; font-size: 1.02rem;
     color: var(--text); line-height: 1.35;
-    margin-right: 32px;   /* room for menu button */
+    margin-right: 44px;   /* room for 44×44 menu button (0.1: was 32px, bumped with target-size fix) */
     word-break: break-word;
   }
   .gift-link {
@@ -230,10 +233,12 @@
     white-space: pre-wrap; word-break: break-word;
   }
   .gift-menu-btn {
-    position: absolute; top: 8px; right: 6px;
-    width: 36px; height: 36px;
-    color: var(--muted); font-size: 1.2rem;
-    border-radius: 8px;
+    /* 44×44 target — AAA/HIG. Was 36×36 in v0.1. */
+    position: absolute; top: 4px; right: 2px;
+    width: 44px; height: 44px;
+    color: var(--muted); font-size: 1.3rem;
+    border-radius: 10px;
+    display: inline-flex; align-items: center; justify-content: center;
   }
   .gift-menu-btn:active { background: var(--bg); }
 
@@ -501,7 +506,14 @@ function loadState() {
 }
 function saveState() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
-  catch (e) { console.warn('save failed', e); }
+  catch (e) {
+    /* Quota-exceeded (5-10 MB localStorage cap, varies by browser) — or
+       private-browsing where setItem throws on iOS Safari. Surface to the
+       user so they don't silently lose data; v0.1 found this in validation. */
+    console.warn('save failed', e);
+    try { toast('Could not save — storage may be full or private-mode.'); }
+    catch (_) { /* toast() unavailable during early boot — ignore */ }
+  }
 }
 
 function findUser(id) { return state.users.find(u => u.id === id); }
@@ -557,7 +569,17 @@ function buildShareUrl(user) {
   return new URL('./#share=' + encodeShareData(payload), location.href).toString();
 }
 
+/* Double-tap guard for the Share button — Web Share API rejects a second
+   share() while one is in-flight. Without the guard, a fast double-tap
+   triggers two sheets back-to-back which looks broken. */
+let _sharing = false;
 async function shareUser(user) {
+  if (_sharing) return;
+  _sharing = true;
+  try { await _shareUserInner(user); }
+  finally { _sharing = false; }
+}
+async function _shareUserInner(user) {
   const url   = buildShareUrl(user);
   const title = user.name + "'s wishlist · WishWell";
   const text  = "Check out " + user.name + "'s wishlist:";
@@ -575,19 +597,24 @@ async function shareUser(user) {
 
 /* ── Topbar render ─────────────────────────────────────────────── */
 function renderTopbar(opts) {
+  /* NOTE: do NOT name the local HTML var `back` — it would shadow the
+     outer back() function, breaking the back-button click handler AND
+     causing renderNewUser/renderList/renderGiftForm to throw mid-render
+     (leaving stale canvas content). Bit v0.1; caught in validation pass.
+     Local vars use the *Html suffix to make the type obvious. */
   const tb = document.getElementById('topbar');
-  const back = opts.back
+  const backHtml = opts.back
     ? '<button class="icon-btn" id="backBtn" aria-label="Back">←</button>'
-    : '<span style="width:36px"></span>';
-  const action = opts.action
-    ? '<button class="' + (opts.actionClass || 'text-btn') + '" id="actionBtn">' + opts.action + '</button>'
-    : '<span style="width:36px"></span>';
+    : '<span style="width:44px;flex-shrink:0"></span>';
+  const actionHtml = opts.action
+    ? '<button class="' + (opts.actionClass || 'text-btn') + '" id="actionBtn">' + esc(opts.action) + '</button>'
+    : '<span style="width:44px;flex-shrink:0"></span>';
   tb.className = 'topbar' + (opts.back ? ' has-back' : '');
   tb.innerHTML =
     '<div class="topbar-row">' +
-      back +
+      backHtml +
       '<h1>' + esc(opts.title) + '</h1>' +
-      action +
+      actionHtml +
     '</div>' +
     (opts.sub ? '<div class="sub">' + esc(opts.sub) + '</div>' : '');
   if (opts.back) document.getElementById('backBtn').addEventListener('click', back);
@@ -598,7 +625,12 @@ function renderTopbar(opts) {
 
 /* ── View: home (list of all local users) ──────────────────────── */
 function renderHome() {
-  renderTopbar({ title: 'WishWell', sub: 'Pick whose list to add to' });
+  /* Subtitle is context-aware: empty state needs different copy than
+     "pick a person." Caught by the v0.1 validation pass — B1. */
+  const sub = state.users.length
+    ? 'Pick whose list to open'
+    : 'A lightweight family wishlist';
+  renderTopbar({ title: 'WishWell', sub });
   const canvas = document.getElementById('canvas');
   if (!state.users.length) {
     canvas.innerHTML =
@@ -658,9 +690,15 @@ function renderNewUser() {
   document.getElementById('cancelBtn').addEventListener('click', back);
   document.getElementById('saveBtn').addEventListener('click', save);
 
+  /* Double-click guard — without it, a fast double-tap creates two
+     users. Set on first click; nav-replace then unmounts the form so
+     the second click never lands. Caught in v0.1 validation. */
+  let _saving = false;
   function save() {
+    if (_saving) return;
     const name = nameInput.value.trim();
     if (!name) { nameInput.focus(); toast('Name required'); return; }
+    _saving = true;
     const u = {
       id: uid('u'),
       name,
@@ -779,6 +817,12 @@ function openGiftMenu(userId, giftId) {
   });
   document.getElementById('smClose').addEventListener('click', close);
   backdrop.addEventListener('click', close, { once: true });
+  /* Esc key (keyboard users) — common a11y pattern for modal dismissal.
+     Self-removing listener so it doesn't leak across sheet openings. */
+  const onEsc = (e) => {
+    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onEsc); }
+  };
+  document.addEventListener('keydown', onEsc);
 }
 
 /* ── View: add-gift / edit-gift form ───────────────────────────── */
@@ -842,12 +886,16 @@ function renderGiftForm(userId, giftId) {
   document.getElementById('cancelBtn').addEventListener('click', back);
   document.getElementById('saveBtn').addEventListener('click', save);
 
+  /* Double-click guard for gift form — same rationale as new-user form. */
+  let _saving = false;
   function save() {
+    if (_saving) return;
     const title = titleEl.value.trim();
     const urlRaw  = urlEl.value.trim();
     const notes = notesEl.value.trim();
     if (!title) { titleEl.focus(); toast('A title is required'); return; }
     if (urlRaw && !isValidUrl(urlRaw)) { urlEl.focus(); toast("That doesn't look like a valid URL"); return; }
+    _saving = true;
     if (editing) {
       g.title = title; g.url = urlRaw; g.notes = notes;
     } else {

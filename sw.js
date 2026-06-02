@@ -10,7 +10,7 @@
    VERSION bumped on every deploy so the byte change forces the browser
    to detect a new SW and trigger a silent update.
    ════════════════════════════════════════════════════════════════════════ */
-const VERSION = '0.1';
+const VERSION = '0.11';
 const CACHE_NAME = 'wishwell-' + VERSION;
 const SHELL = [
   './',
