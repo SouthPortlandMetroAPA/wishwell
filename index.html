@@ -1,0 +1,944 @@
+<!doctype html>
+<!-- ════════════════════════════════════════════════════════════════════════
+     WishWell — lightweight family wishlist v0.1
+
+     Design call-outs (mobile-first, 2026 best practices):
+       • Single-file PWA — no backend, no DB, no analytics.
+       • Storage: localStorage. Multiple "users" (people) per device — pick
+         which user you are; their gifts edit-able only by you on this
+         device. (v0.2 may add Supabase for cross-device sync.)
+       • Sharing: same hash-encoded URL pattern as ShotClock 0.83.
+         /wishwell/#share=<base64url-json> renders read-only.
+       • Identity: no auth. Browser-local owner. Simple. v0.2 may add a
+         PIN or owner-token for cross-device editing.
+       • Tap targets ≥ 48px (WCAG mobile minimum). Single-column cards.
+       • Color: SPM brand (#ea002a primary / #0031a1 accent) for
+         consistency with sibling apps.
+       • Add-gift friction: paste a URL → favicon + domain extracted
+         locally (no CORS proxy needed, no backend call).
+     ════════════════════════════════════════════════════════════════════════ -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>WishWell — share what you wish for</title>
+<meta name="theme-color" content="#0031a1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="WishWell">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="mask-icon" href="icon.svg" color="#0031a1">
+
+<script src="version.js"></script>
+
+<style>
+  :root {
+    --spm-primary: #ea002a;
+    --spm-accent:  #0031a1;
+    --bg:          #f6f7f9;
+    --card:        #ffffff;
+    --text:        #1a1a1a;
+    --muted:       #6b7280;
+    --border:      #e5e7eb;
+    --success:     #16a34a;
+    --warn:        #f59e0b;
+    --radius:      14px;
+    --shadow:      0 1px 3px rgba(0,0,0,0.08);
+    --shadow-lg:   0 4px 12px rgba(0,0,0,0.10);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: -apple-system, system-ui, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.5;
+    overscroll-behavior-y: contain;
+  }
+  body {
+    min-height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  button { font: inherit; cursor: pointer; border: 0; background: none; color: inherit; }
+  input, textarea { font: inherit; color: inherit; }
+  a { color: var(--spm-accent); text-decoration: none; }
+
+  /* ── Top header bar ─────────────────────────────────────────────── */
+  .topbar {
+    background: linear-gradient(135deg, var(--spm-primary), var(--spm-accent));
+    color: #fff;
+    padding: calc(14px + env(safe-area-inset-top)) 16px 16px;
+    box-shadow: var(--shadow);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .topbar-row {
+    display: flex; align-items: center; gap: 10px;
+    min-height: 36px;
+  }
+  .topbar h1 {
+    font-size: 1.15rem; font-weight: 800; letter-spacing: 0.3px;
+    flex: 1;
+    /* Centred title when there's no back button — see .has-back */
+    text-align: center;
+  }
+  .topbar.has-back h1 { text-align: left; }
+  .topbar .sub {
+    font-size: 0.72rem; opacity: 0.85; margin-top: 2px; font-weight: 500;
+    text-align: center;
+  }
+  .icon-btn {
+    width: 36px; height: 36px;
+    border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 1.05rem;
+    background: rgba(255,255,255,0.0);
+    transition: background 0.12s;
+  }
+  .icon-btn:active { background: rgba(255,255,255,0.18); }
+  .text-btn {
+    color: #fff; font-weight: 700; font-size: 0.86rem;
+    padding: 6px 12px; border-radius: 8px;
+    background: rgba(255,255,255,0.15);
+    border: 1px solid rgba(255,255,255,0.32);
+  }
+  .text-btn:active { background: rgba(255,255,255,0.28); }
+
+  /* ── App canvas ─────────────────────────────────────────────────── */
+  .canvas {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 16px 14px 80px;
+  }
+
+  /* ── User picker grid (home screen) ─────────────────────────────── */
+  .users-grid {
+    display: grid; gap: 12px;
+    grid-template-columns: 1fr;
+  }
+  @media (min-width: 540px) {
+    .users-grid { grid-template-columns: 1fr 1fr; }
+  }
+  .user-card {
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 18px 18px 16px;
+    display: flex; align-items: center; gap: 14px;
+    min-height: 76px;
+    transition: transform 0.08s, box-shadow 0.15s;
+  }
+  .user-card:active { transform: scale(0.99); box-shadow: var(--shadow-lg); }
+  .avatar {
+    width: 48px; height: 48px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--spm-primary), var(--spm-accent));
+    color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 1.15rem;
+    flex-shrink: 0;
+  }
+  .user-name {
+    font-weight: 800; font-size: 1rem; color: var(--text);
+  }
+  .user-meta {
+    color: var(--muted); font-size: 0.78rem; margin-top: 2px;
+  }
+  .user-card .chev {
+    margin-left: auto; color: var(--muted); font-size: 1.1rem;
+  }
+
+  /* ── Primary CTA button (Create / Add / Save) ───────────────────── */
+  .cta {
+    width: 100%;
+    background: var(--spm-accent);
+    color: #fff;
+    font-weight: 800; font-size: 1rem;
+    padding: 16px;
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    transition: background 0.12s, transform 0.05s;
+    min-height: 52px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .cta:active { background: #00257a; transform: scale(0.995); }
+  .cta.secondary {
+    background: var(--card); color: var(--spm-accent);
+    border: 1.5px solid var(--spm-accent);
+  }
+  .cta.secondary:active { background: #eff5ff; }
+  .cta.danger {
+    background: var(--spm-primary);
+  }
+  .cta.danger:active { background: #b80020; }
+
+  /* Floating action button (FAB) for "+ Add gift" on a user's list */
+  .fab {
+    position: fixed;
+    right: 16px; bottom: calc(16px + env(safe-area-inset-bottom));
+    width: 60px; height: 60px;
+    border-radius: 30px;
+    background: var(--spm-primary);
+    color: #fff;
+    font-size: 1.6rem; font-weight: 800;
+    box-shadow: 0 4px 14px rgba(234,0,42,0.4);
+    display: inline-flex; align-items: center; justify-content: center;
+    z-index: 9;
+    transition: transform 0.1s;
+  }
+  .fab:active { transform: scale(0.94); }
+
+  /* ── Gift card ──────────────────────────────────────────────────── */
+  .gift {
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 14px 14px 14px;
+    margin-bottom: 10px;
+    position: relative;
+  }
+  .gift-title {
+    font-weight: 700; font-size: 1.02rem;
+    color: var(--text); line-height: 1.35;
+    margin-right: 32px;   /* room for menu button */
+    word-break: break-word;
+  }
+  .gift-link {
+    display: inline-flex; align-items: center; gap: 8px;
+    margin-top: 10px;
+    padding: 6px 10px 6px 8px;
+    border-radius: 8px;
+    background: #eef3ff;
+    color: var(--spm-accent);
+    font-size: 0.84rem; font-weight: 700;
+    max-width: 100%;
+    text-decoration: none;
+    overflow: hidden;
+  }
+  .gift-link img {
+    width: 16px; height: 16px; flex-shrink: 0;
+    border-radius: 3px;
+  }
+  .gift-link .domain {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .gift-link .ext-icon { color: var(--muted); font-size: 0.78rem; }
+  .gift-notes {
+    color: var(--muted); font-size: 0.9rem;
+    margin-top: 8px; line-height: 1.4;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .gift-menu-btn {
+    position: absolute; top: 8px; right: 6px;
+    width: 36px; height: 36px;
+    color: var(--muted); font-size: 1.2rem;
+    border-radius: 8px;
+  }
+  .gift-menu-btn:active { background: var(--bg); }
+
+  /* ── Form (create user / add gift) ──────────────────────────────── */
+  .form-card {
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 16px;
+    margin-bottom: 12px;
+  }
+  .field {
+    margin-bottom: 12px;
+  }
+  .field label {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-bottom: 6px;
+  }
+  .field input, .field textarea {
+    width: 100%;
+    border: 1.5px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    font-size: 1rem;
+    background: var(--card);
+    outline: none;
+    transition: border-color 0.12s;
+    /* iOS prevents zoom on focus when font-size ≥ 16px (= 1rem) */
+  }
+  .field input:focus, .field textarea:focus {
+    border-color: var(--spm-accent);
+  }
+  .field textarea {
+    min-height: 80px;
+    resize: vertical;
+    font-family: inherit;
+  }
+  .hint {
+    color: var(--muted); font-size: 0.78rem; margin-top: 4px;
+  }
+  .action-row {
+    display: flex; gap: 10px; margin-top: 8px;
+  }
+  .action-row > * { flex: 1; }
+
+  /* ── Empty state ────────────────────────────────────────────────── */
+  .empty {
+    text-align: center;
+    padding: 60px 20px 20px;
+  }
+  .empty .big-icon {
+    font-size: 3.5rem;
+    margin-bottom: 12px;
+    display: block;
+  }
+  .empty h2 {
+    font-size: 1.05rem;
+    margin-bottom: 6px;
+    color: var(--text);
+  }
+  .empty p {
+    color: var(--muted);
+    font-size: 0.92rem;
+    margin-bottom: 20px;
+    max-width: 320px;
+    margin-left: auto; margin-right: auto;
+  }
+
+  /* ── Read-only banner (when viewing someone else's shared list) ── */
+  .ro-banner {
+    background: #fef3c7;
+    border: 1px solid #fde68a;
+    color: #92400e;
+    padding: 10px 14px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+    font-size: 0.85rem;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .ro-banner b { color: #78350f; }
+
+  /* ── Bottom sheet (gift menu: edit / delete / mark) ─────────────── */
+  .sheet-backdrop {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.45);
+    z-index: 50;
+    opacity: 0;
+    transition: opacity 0.18s;
+    pointer-events: none;
+  }
+  .sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: var(--card);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -4px 16px rgba(0,0,0,0.16);
+    z-index: 51;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+    transform: translateY(100%);
+    transition: transform 0.22s cubic-bezier(0.4, 0.0, 0.2, 1);
+  }
+  .sheet.open { transform: translateY(0); }
+  .sheet-handle {
+    width: 40px; height: 4px;
+    border-radius: 2px;
+    background: var(--border);
+    margin: 4px auto 12px;
+  }
+  .sheet-btn {
+    display: flex; align-items: center; gap: 12px;
+    width: 100%;
+    padding: 14px 14px;
+    border-radius: 10px;
+    font-size: 1rem; font-weight: 600;
+    color: var(--text);
+  }
+  .sheet-btn:active { background: var(--bg); }
+  .sheet-btn.danger { color: var(--spm-primary); }
+  .sheet-btn .ico { font-size: 1.15rem; width: 22px; text-align: center; }
+
+  /* ── Toast (transient feedback) ─────────────────────────────────── */
+  .toast {
+    position: fixed;
+    left: 50%; transform: translateX(-50%) translateY(80px);
+    bottom: calc(80px + env(safe-area-inset-bottom));
+    background: rgba(26,26,26,0.96);
+    color: #fff;
+    padding: 12px 18px;
+    border-radius: 10px;
+    font-size: 0.88rem; font-weight: 600;
+    z-index: 60;
+    opacity: 0;
+    transition: opacity 0.2s, transform 0.2s;
+    pointer-events: none;
+    max-width: 90vw;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+</style>
+</head>
+<body>
+
+<div id="topbar"><!-- populated per-view --></div>
+<main class="canvas" id="canvas"><!-- populated per-view --></main>
+
+<div class="sheet-backdrop" id="sheetBackdrop"></div>
+<div class="sheet" id="sheet"><!-- populated when opened --></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ════════════════════════════════════════════════════════════════════════
+   WishWell — application module.
+
+   Layout:
+     • State is in localStorage under key 'wishwell_v1'.
+     • Views are rendered into #topbar + #canvas based on the URL hash.
+     • Three routes:
+         (no hash)        → My Lists (all local users)
+         #u=<id>          → Open a local user (editable)
+         #new-user        → New-user form
+         #add=<userId>    → Add-gift form for that user
+         #edit=<userId>:<giftId>  → Edit-gift form
+         #share=<base64>  → Read-only view of someone else's shared list
+     • Hash routing keeps back-button working with no router framework.
+
+   Data shape (v1):
+     {
+       schema_version: 1,
+       users: [
+         { id, name, color, created_at,
+           gifts: [{ id, title, url, notes, created_at }]
+         },
+         ...
+       ]
+     }
+   ════════════════════════════════════════════════════════════════════════ */
+
+const STORAGE_KEY = 'wishwell_v1';
+const APP_VERSION = window.APP_VERSION || '0.1';
+
+/* ── Util ───────────────────────────────────────────────────────── */
+const esc = (s) => String(s == null ? '' : s)
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+  .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+
+function uid(prefix) {
+  return prefix + '_' + Date.now().toString(36) + '_' +
+    Math.random().toString(36).slice(2, 8);
+}
+
+function haptic() {
+  if (navigator.vibrate) try { navigator.vibrate(12); } catch (_) {}
+}
+
+let _toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  if (_toastTimer) clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+/* Pull a clean hostname out of a URL for the chip label. */
+function hostnameOf(url) {
+  try {
+    const u = new URL(url);
+    return u.hostname.replace(/^www\./, '');
+  } catch (_) { return url; }
+}
+function faviconOf(url) {
+  /* Google's universal favicon service — works for every public site,
+     no CORS issue (it's an <img src=…> request, not fetch). */
+  try {
+    const u = new URL(url);
+    return 'https://www.google.com/s2/favicons?domain=' +
+      encodeURIComponent(u.hostname) + '&sz=32';
+  } catch (_) { return ''; }
+}
+function isValidUrl(s) {
+  if (!s) return false;
+  try {
+    /* Allow protocol-less input ("amazon.com/dp/…") */
+    const t = s.match(/^https?:\/\//i) ? s : 'https://' + s;
+    new URL(t);
+    return true;
+  } catch (_) { return false; }
+}
+function normalizeUrl(s) {
+  if (!s) return '';
+  return s.match(/^https?:\/\//i) ? s : 'https://' + s;
+}
+
+/* Distinctive single-letter colour per user (purely visual, derived from
+   name so it's stable for the same person across sessions). */
+function colorFor(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
+  return 'hsl(' + h + ', 65%, 45%)';
+}
+function initialOf(name) {
+  return (name || '?').trim().charAt(0).toUpperCase() || '?';
+}
+
+/* ── State ──────────────────────────────────────────────────────── */
+let state = null;
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s && s.schema_version === 1 && Array.isArray(s.users)) return s;
+    }
+  } catch (_) {}
+  return { schema_version: 1, users: [] };
+}
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  catch (e) { console.warn('save failed', e); }
+}
+
+function findUser(id) { return state.users.find(u => u.id === id); }
+function findGift(user, giftId) { return user && user.gifts.find(g => g.id === giftId); }
+
+/* ── Routing ────────────────────────────────────────────────────── */
+function parseRoute() {
+  const h = location.hash.replace(/^#/, '');
+  if (!h) return { view: 'home' };
+  if (h === 'new-user') return { view: 'newUser' };
+  if (h.startsWith('u=')) return { view: 'list', userId: h.slice(2) };
+  if (h.startsWith('add=')) return { view: 'addGift', userId: h.slice(4) };
+  if (h.startsWith('edit=')) {
+    const [uId, gId] = h.slice(5).split(':');
+    return { view: 'editGift', userId: uId, giftId: gId };
+  }
+  if (h.startsWith('share=')) return { view: 'shared', payload: h.slice(6) };
+  return { view: 'home' };
+}
+function go(hash) { location.hash = hash; }
+function back() {
+  if (history.length > 1) history.back();
+  else go('');
+}
+
+/* ── Share encoding (matches ShotClock 0.83 pattern) ───────────── */
+function encodeShareData(payload) {
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function decodeShareData(s) {
+  try {
+    let b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch (e) { console.error('decode share failed:', e); return null; }
+}
+function buildShareUrl(user) {
+  /* Compact payload: name + gift triples */
+  const payload = {
+    v: 1, n: user.name,
+    g: user.gifts.map(g => ({
+      t: g.title || '',
+      u: g.url   || '',
+      n: g.notes || ''
+    }))
+  };
+  return new URL('./#share=' + encodeShareData(payload), location.href).toString();
+}
+
+async function shareUser(user) {
+  const url   = buildShareUrl(user);
+  const title = user.name + "'s wishlist · WishWell";
+  const text  = "Check out " + user.name + "'s wishlist:";
+  if (navigator.share) {
+    try { await navigator.share({ title, text, url }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Link copied to clipboard');
+    return;
+  } catch (_) {}
+  prompt('Share this wishlist — copy the link:', url);
+}
+
+/* ── Topbar render ─────────────────────────────────────────────── */
+function renderTopbar(opts) {
+  const tb = document.getElementById('topbar');
+  const back = opts.back
+    ? '<button class="icon-btn" id="backBtn" aria-label="Back">←</button>'
+    : '<span style="width:36px"></span>';
+  const action = opts.action
+    ? '<button class="' + (opts.actionClass || 'text-btn') + '" id="actionBtn">' + opts.action + '</button>'
+    : '<span style="width:36px"></span>';
+  tb.className = 'topbar' + (opts.back ? ' has-back' : '');
+  tb.innerHTML =
+    '<div class="topbar-row">' +
+      back +
+      '<h1>' + esc(opts.title) + '</h1>' +
+      action +
+    '</div>' +
+    (opts.sub ? '<div class="sub">' + esc(opts.sub) + '</div>' : '');
+  if (opts.back) document.getElementById('backBtn').addEventListener('click', back);
+  if (opts.action && opts.onAction) {
+    document.getElementById('actionBtn').addEventListener('click', opts.onAction);
+  }
+}
+
+/* ── View: home (list of all local users) ──────────────────────── */
+function renderHome() {
+  renderTopbar({ title: 'WishWell', sub: 'Pick whose list to add to' });
+  const canvas = document.getElementById('canvas');
+  if (!state.users.length) {
+    canvas.innerHTML =
+      '<div class="empty">' +
+        '<span class="big-icon">🎁</span>' +
+        '<h2>No wishlists yet</h2>' +
+        '<p>Create a wishlist for yourself or for someone in your family. Anyone can have one — friends, kids, partners.</p>' +
+        '<button class="cta" id="addUserBtn">+ Create your first wishlist</button>' +
+      '</div>';
+    document.getElementById('addUserBtn').addEventListener('click', () => go('new-user'));
+    return;
+  }
+  const grid = state.users.map(u => {
+    const giftCount = u.gifts.length;
+    return '<button class="user-card" data-uid="' + esc(u.id) + '">' +
+      '<span class="avatar" style="background:' + (u.color || colorFor(u.name)) + '">' +
+        esc(initialOf(u.name)) +
+      '</span>' +
+      '<div style="flex:1;text-align:left;min-width:0">' +
+        '<div class="user-name">' + esc(u.name) + '</div>' +
+        '<div class="user-meta">' + giftCount + ' gift idea' + (giftCount === 1 ? '' : 's') + '</div>' +
+      '</div>' +
+      '<span class="chev">›</span>' +
+    '</button>';
+  }).join('');
+  canvas.innerHTML =
+    '<div class="users-grid">' + grid + '</div>' +
+    '<div style="margin-top:14px">' +
+      '<button class="cta secondary" id="addUserBtn">+ New wishlist</button>' +
+    '</div>';
+  canvas.querySelectorAll('.user-card').forEach(el => {
+    el.addEventListener('click', () => go('u=' + el.dataset.uid));
+  });
+  document.getElementById('addUserBtn').addEventListener('click', () => go('new-user'));
+}
+
+/* ── View: new user form ───────────────────────────────────────── */
+function renderNewUser() {
+  renderTopbar({ title: 'New wishlist', back: true });
+  const canvas = document.getElementById('canvas');
+  canvas.innerHTML =
+    '<div class="form-card">' +
+      '<div class="field">' +
+        '<label>Whose wishlist is this?</label>' +
+        '<input type="text" id="userName" placeholder="e.g. Mom, Sarah, Bobby" maxlength="40" autocomplete="off" autofocus>' +
+        '<div class="hint">Use a first name or a nickname — what feels natural.</div>' +
+      '</div>' +
+      '<div class="action-row">' +
+        '<button class="cta secondary" id="cancelBtn">Cancel</button>' +
+        '<button class="cta" id="saveBtn">Create</button>' +
+      '</div>' +
+    '</div>';
+  const nameInput = document.getElementById('userName');
+  nameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); save(); }
+  });
+  document.getElementById('cancelBtn').addEventListener('click', back);
+  document.getElementById('saveBtn').addEventListener('click', save);
+
+  function save() {
+    const name = nameInput.value.trim();
+    if (!name) { nameInput.focus(); toast('Name required'); return; }
+    const u = {
+      id: uid('u'),
+      name,
+      color: colorFor(name),
+      created_at: Date.now(),
+      gifts: []
+    };
+    state.users.push(u);
+    saveState();
+    haptic();
+    /* Skip straight to "Add first gift" — least clicks. */
+    location.replace('#add=' + u.id);
+  }
+}
+
+/* ── View: a user's wishlist (editable) ───────────────────────── */
+function renderList(userId) {
+  const u = findUser(userId);
+  if (!u) { go(''); return; }
+  renderTopbar({
+    title: u.name,
+    sub: u.gifts.length + ' gift idea' + (u.gifts.length === 1 ? '' : 's'),
+    back: true,
+    action: 'Share',
+    onAction: () => shareUser(u)
+  });
+  const canvas = document.getElementById('canvas');
+  if (!u.gifts.length) {
+    canvas.innerHTML =
+      '<div class="empty">' +
+        '<span class="big-icon">✨</span>' +
+        '<h2>No gift ideas yet</h2>' +
+        '<p>Tap the red + button to add the first gift idea.</p>' +
+      '</div>' +
+      '<button class="fab" id="fab" aria-label="Add gift">+</button>';
+    document.getElementById('fab').addEventListener('click', () => go('add=' + u.id));
+    return;
+  }
+  /* Sort: newest first. v0.2 may add drag-to-reorder. */
+  const sorted = u.gifts.slice().sort((a, b) => b.created_at - a.created_at);
+  canvas.innerHTML =
+    sorted.map(g => renderGiftCardHtml(g, /* readonly */ false)).join('') +
+    '<button class="fab" id="fab" aria-label="Add gift">+</button>';
+  canvas.querySelectorAll('.gift-menu-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openGiftMenu(u.id, btn.dataset.gid);
+    });
+  });
+  document.getElementById('fab').addEventListener('click', () => go('add=' + u.id));
+}
+
+function renderGiftCardHtml(g, readonly) {
+  const hasUrl = !!g.url;
+  const linkPart = hasUrl
+    ? '<a class="gift-link" href="' + esc(normalizeUrl(g.url)) + '" target="_blank" rel="noopener noreferrer">' +
+        '<img src="' + esc(faviconOf(normalizeUrl(g.url))) + '" alt="" onerror="this.style.display=\'none\'">' +
+        '<span class="domain">' + esc(hostnameOf(normalizeUrl(g.url))) + '</span>' +
+        '<span class="ext-icon">↗</span>' +
+      '</a>'
+    : '';
+  const notesPart = g.notes
+    ? '<div class="gift-notes">' + esc(g.notes) + '</div>'
+    : '';
+  const menuPart = readonly
+    ? ''
+    : '<button class="gift-menu-btn" data-gid="' + esc(g.id) + '" aria-label="Gift menu">⋯</button>';
+  return '<div class="gift">' +
+    '<div class="gift-title">' + esc(g.title || '(no title)') + '</div>' +
+    linkPart +
+    notesPart +
+    menuPart +
+  '</div>';
+}
+
+/* ── Bottom-sheet menu (edit / delete) ─────────────────────────── */
+function openGiftMenu(userId, giftId) {
+  const sheet = document.getElementById('sheet');
+  const backdrop = document.getElementById('sheetBackdrop');
+  sheet.innerHTML =
+    '<div class="sheet-handle"></div>' +
+    '<button class="sheet-btn" id="smEdit"><span class="ico">✏️</span> Edit</button>' +
+    '<button class="sheet-btn" id="smCopy"><span class="ico">📋</span> Copy link</button>' +
+    '<button class="sheet-btn danger" id="smDelete"><span class="ico">🗑️</span> Delete</button>' +
+    '<button class="sheet-btn" id="smClose" style="justify-content:center;color:var(--muted);margin-top:4px">Cancel</button>';
+  backdrop.classList.add('open');
+  /* Defer the .open transform so the sheet animates in from below */
+  requestAnimationFrame(() => sheet.classList.add('open'));
+  const close = () => {
+    sheet.classList.remove('open');
+    backdrop.classList.remove('open');
+  };
+  document.getElementById('smEdit').addEventListener('click', () => {
+    close();
+    go('edit=' + userId + ':' + giftId);
+  });
+  document.getElementById('smCopy').addEventListener('click', async () => {
+    const u = findUser(userId);
+    const g = findGift(u, giftId);
+    if (!g || !g.url) { toast('No link on this gift'); close(); return; }
+    try {
+      await navigator.clipboard.writeText(normalizeUrl(g.url));
+      toast('Link copied');
+    } catch (_) { toast('Copy failed'); }
+    close();
+  });
+  document.getElementById('smDelete').addEventListener('click', () => {
+    close();
+    if (!confirm('Delete this gift idea?')) return;
+    const u = findUser(userId);
+    u.gifts = u.gifts.filter(x => x.id !== giftId);
+    saveState();
+    haptic();
+    toast('Deleted');
+    render();
+  });
+  document.getElementById('smClose').addEventListener('click', close);
+  backdrop.addEventListener('click', close, { once: true });
+}
+
+/* ── View: add-gift / edit-gift form ───────────────────────────── */
+function renderGiftForm(userId, giftId) {
+  const u = findUser(userId);
+  if (!u) { go(''); return; }
+  const editing = !!giftId;
+  const g = editing ? findGift(u, giftId) : null;
+  if (editing && !g) { go('u=' + userId); return; }
+  renderTopbar({
+    title: editing ? 'Edit gift' : 'Add gift idea',
+    sub: u.name + "'s wishlist",
+    back: true
+  });
+  const canvas = document.getElementById('canvas');
+  canvas.innerHTML =
+    '<div class="form-card">' +
+      '<div class="field">' +
+        '<label>What is it?</label>' +
+        '<input type="text" id="title" placeholder="Wireless headphones, board game, …" maxlength="100" autocomplete="off" autofocus>' +
+      '</div>' +
+      '<div class="field">' +
+        '<label>Link (optional)</label>' +
+        '<input type="url" id="url" placeholder="https://amazon.com/…" inputmode="url" autocomplete="off" autocapitalize="off">' +
+        '<div class="hint">Paste a product page or anything that shows what you want.</div>' +
+      '</div>' +
+      '<div class="field">' +
+        '<label>Notes (optional)</label>' +
+        '<textarea id="notes" placeholder="Color, size, version, brand preference…" maxlength="500"></textarea>' +
+      '</div>' +
+      '<div class="action-row">' +
+        '<button class="cta secondary" id="cancelBtn">Cancel</button>' +
+        '<button class="cta" id="saveBtn">' + (editing ? 'Save changes' : 'Add to wishlist') + '</button>' +
+      '</div>' +
+    '</div>';
+  const titleEl = document.getElementById('title');
+  const urlEl   = document.getElementById('url');
+  const notesEl = document.getElementById('notes');
+  if (g) {
+    titleEl.value = g.title || '';
+    urlEl.value   = g.url   || '';
+    notesEl.value = g.notes || '';
+  }
+  /* On focus on a fresh URL field, peek at clipboard if it contains a URL —
+     auto-fill convenience. Permission-gated by the browser; failing silent. */
+  if (!g) {
+    setTimeout(async () => {
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.readText) return;
+        const txt = await navigator.clipboard.readText();
+        if (txt && /^https?:\/\//i.test(txt) && txt.length < 800 && !urlEl.value) {
+          urlEl.value = txt.trim();
+        }
+      } catch (_) { /* clipboard blocked — silent */ }
+    }, 200);
+  }
+  /* Enter key in title/url fields → save (notes is multi-line; ignore) */
+  [titleEl, urlEl].forEach(el => el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); save(); }
+  }));
+  document.getElementById('cancelBtn').addEventListener('click', back);
+  document.getElementById('saveBtn').addEventListener('click', save);
+
+  function save() {
+    const title = titleEl.value.trim();
+    const urlRaw  = urlEl.value.trim();
+    const notes = notesEl.value.trim();
+    if (!title) { titleEl.focus(); toast('A title is required'); return; }
+    if (urlRaw && !isValidUrl(urlRaw)) { urlEl.focus(); toast("That doesn't look like a valid URL"); return; }
+    if (editing) {
+      g.title = title; g.url = urlRaw; g.notes = notes;
+    } else {
+      u.gifts.push({
+        id: uid('g'),
+        title, url: urlRaw, notes,
+        created_at: Date.now()
+      });
+    }
+    saveState();
+    haptic();
+    location.replace('#u=' + u.id);
+  }
+}
+
+/* ── View: shared (read-only) ──────────────────────────────────── */
+function renderShared(encoded) {
+  const payload = decodeShareData(encoded);
+  if (!payload || !payload.n) {
+    renderTopbar({ title: 'WishWell', back: true });
+    document.getElementById('canvas').innerHTML =
+      '<div class="empty">' +
+        '<span class="big-icon">🤔</span>' +
+        '<h2>No wishlist data</h2>' +
+        '<p>This share link is missing or malformed.</p>' +
+        '<button class="cta" id="goHomeBtn">Go to WishWell</button>' +
+      '</div>';
+    document.getElementById('goHomeBtn').addEventListener('click', () => go(''));
+    return;
+  }
+  const name = payload.n;
+  const gifts = (payload.g || []).map((g, i) => ({
+    id: 'shared_' + i,
+    title: g.t || '',
+    url:   g.u || '',
+    notes: g.n || '',
+    created_at: 0
+  }));
+  renderTopbar({
+    title: name,
+    sub: gifts.length + ' gift idea' + (gifts.length === 1 ? '' : 's'),
+    back: true
+  });
+  const canvas = document.getElementById('canvas');
+  canvas.innerHTML =
+    '<div class="ro-banner">' +
+      '<span>👁️</span>' +
+      '<span>You\'re viewing <b>' + esc(name) + "'s</b> wishlist — read-only.</span>" +
+    '</div>' +
+    (gifts.length
+      ? gifts.map(g => renderGiftCardHtml(g, /* readonly */ true)).join('')
+      : '<div class="empty"><span class="big-icon">📭</span><h2>No gifts yet</h2><p>The owner hasn\'t added anything yet.</p></div>') +
+    '<div style="margin-top:18px"><button class="cta secondary" id="ownListBtn">Open my own WishWell</button></div>';
+  document.getElementById('ownListBtn').addEventListener('click', () => go(''));
+}
+
+/* ── Top-level render ──────────────────────────────────────────── */
+function render() {
+  /* Close any open sheet on route change */
+  document.getElementById('sheet').classList.remove('open');
+  document.getElementById('sheetBackdrop').classList.remove('open');
+
+  const r = parseRoute();
+  switch (r.view) {
+    case 'home':     renderHome(); break;
+    case 'newUser':  renderNewUser(); break;
+    case 'list':     renderList(r.userId); break;
+    case 'addGift':  renderGiftForm(r.userId, null); break;
+    case 'editGift': renderGiftForm(r.userId, r.giftId); break;
+    case 'shared':   renderShared(r.payload); break;
+    default:         renderHome();
+  }
+}
+
+/* ── Boot ──────────────────────────────────────────────────────── */
+state = loadState();
+window.addEventListener('hashchange', render);
+render();
+
+/* ── Service worker — silent auto-update ──────────────────────── */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(e => console.warn('SW register failed', e));
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      /* No long-running operations to defer (unlike ShotClock's shot timer) —
+         safe to reload immediately when a new SW takes over. */
+      location.reload();
+    });
+  });
+}
+</script>
+
+</body>
+</html>
